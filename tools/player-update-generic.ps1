@@ -959,23 +959,27 @@ function Get-AdoptSource {
 
 function Set-OptionLine {
     param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$Key, [Parameter(Mandatory = $true)][string]$Value)
-    $lines = New-Object 'System.Collections.Generic.List[string]'
-    $found = $false
-    if (Test-Path -LiteralPath $Path -PathType Leaf) {
-        foreach ($line in Get-Content -LiteralPath $Path -Encoding UTF8 -ErrorAction SilentlyContinue) {
-            if ($line -match '^([^:]+):') {
-                $k = $Matches[1]
-                if ($k -eq $Key) {
-                    $lines.Add("${Key}:${Value}")
-                    $found = $true
-                    continue
-                }
-            }
-            $lines.Add($line)
-        }
+    Assert-SafeAbsolutePath -Path $Path
+    $utf8 = New-Object System.Text.UTF8Encoding($false, $true)
+    $exists = [IO.File]::Exists($Path)
+    $text = if ($exists) { $utf8.GetString([IO.File]::ReadAllBytes($Path)) } else { '' }
+    $bom = ''
+    if ($text.StartsWith([string][char]0xfeff, [StringComparison]::Ordinal)) { $bom = [string][char]0xfeff; $text = $text.Substring(1) }
+    $rx = [regex]('(?m)^' + [regex]::Escape($Key) + ':[^\r\n]*')
+    $entry = "${Key}:${Value}"
+    if ($rx.IsMatch($text)) {
+        $text = $rx.Replace($text, [System.Text.RegularExpressions.MatchEvaluator]{param($m) $entry})
+    } else {
+        $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+        if ($text.Length -and -not $text.EndsWith("`n")) { $text += $eol }
+        $text += $entry + $eol
     }
-    if (-not $found) { $lines.Add("${Key}:${Value}") }
-    Write-Utf8NoBom -Path $Path -Value (($lines -join "`n") + "`n")
+    $tmp = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        [IO.File]::WriteAllBytes($tmp, $utf8.GetBytes($bom + $text))
+        if ($exists) { [IO.File]::Replace($tmp, $Path, $tmp + '.old'); [IO.File]::Delete($tmp + '.old') }
+        else { [IO.File]::Move($tmp, $Path) }
+    } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
 }
 
 function Apply-OptionDefaults {
@@ -2385,8 +2389,17 @@ $stamp = (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToSt
 $backupRoot = Join-Path $instanceRoot (".portable-sync-backups\$stamp")
 
 Write-Host '[预检] 检查现有受管文件是否被占用...'
+# Match only the recorded contents of retired official mods, including history-free installs.
+$retiredMods = @(foreach ($row in (Get-ArrayValue -Object $cleanup -Name 'retiredOfficialMods' -Default @())) {
+    $rel = [string]$row.path
+    if ($rel -notmatch '^mods/[^/\\]+\.jar$' -or -not (Test-RelativePathSafe -Rel $rel) -or
+        [string]$row.sha1 -notmatch '^[a-fA-F0-9]{40}$' -or [string]$row.size -notmatch '^[1-9][0-9]*$') {
+        throw '[清单无效] 退役模组校验信息无效。'
+    }
+    if (-not $newMap.ContainsKey((Normalize-RelKey $rel))) { $row }
+})
 $forceDeleteTargets = @(Get-ForceDeleteTargets -Root $instanceRoot -Patterns $forceDeleteGlobs)
-$checkFiles = @($manifest.files) + @($previousRelByKey.Values | ForEach-Object { [pscustomobject]@{path=$_} })
+$checkFiles = @($manifest.files) + @($previousRelByKey.Values | ForEach-Object { [pscustomobject]@{path=$_} }) + $retiredMods
 foreach ($deleteTarget in $forceDeleteTargets) { $checkFiles += [pscustomobject]@{path=(Normalize-Rel $deleteTarget.FullName.Substring($instanceRoot.Length).TrimStart('\','/'))} }
 $optionConfig = Get-PropertyValue $manifest 'playerOptions' $null
 if ($optionConfig) { foreach ($rel in @(Get-PropertyValue $optionConfig 'targets' @('options.txt'))) { $checkFiles += [pscustomobject]@{path=$rel} } }
@@ -2647,6 +2660,17 @@ while ($queue.TryDequeue([ref]$job)) {
     if ($hardError) { throw $hardError }
 }
 
+# After successful installation, let the usual tracked-file cleanup back up and remove these JARs.
+foreach ($row in $retiredMods) {
+    $rel = [string]$row.path
+    $target = Join-SafeRelativePath -Root $instanceRoot -Rel $rel
+    if (-not [IO.File]::Exists($target) -or ([IO.FileInfo]::new($target)).Length -ne [long]$row.size) { continue }
+    $currentHash = Get-Sha1 -Path $target
+    if ($currentHash -ne [string]$row.sha1) { continue }
+    $key = Normalize-RelKey $rel
+    $previousMap[$key] = $currentHash
+    $previousRelByKey[$key] = $rel
+}
 foreach ($oldKey in @($previousMap.Keys)) {
     if ($newMap.ContainsKey($oldKey)) { continue }
     $oldRel = if ($previousRelByKey.ContainsKey($oldKey)) { $previousRelByKey[$oldKey] } else { $oldKey }
@@ -2673,6 +2697,8 @@ foreach ($oldKey in @($previousMap.Keys)) {
 foreach ($match in $forceDeleteTargets) {
     $rel = Normalize-Rel $match.FullName.Substring($instanceRoot.Length).TrimStart('\','/')
     if (-not [IO.File]::Exists($match.FullName)) { continue }
+    # Retired, unmodified pack mods were already handled by the previous-state loop.
+    if ($rel -like 'mods/*') { continue }
     Assert-SafeAbsolutePath -Path $match.FullName
     Backup-FileIfExists -Path $match.FullName -Rel $rel -BackupRoot $backupRoot
     Remove-Item -LiteralPath $match.FullName -Force

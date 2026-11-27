@@ -1113,21 +1113,28 @@ def adopt_source(index: dict, expected: str, target: pathlib.Path, manifest_targ
 
 
 def set_option_line(path: pathlib.Path, key: str, value: str):
-    lines = []
-    found = False
-    if path.is_file():
-        lines = path.read_text(encoding="utf-8-sig", errors="ignore").splitlines()
-    out = []
-    for line in lines:
-        if ":" in line and line.split(":", 1)[0] == key:
-            out.append(f"{key}:{value}")
-            found = True
-        else:
-            out.append(line)
-    if not found:
-        out.append(f"{key}:{value}")
+    import re
+    data = path.read_bytes() if path.is_file() else b""
+    bom = b"\xef\xbb\xbf" if data.startswith(b"\xef\xbb\xbf") else b""
+    data = data[len(bom):]
+    prefix = key.encode("utf-8") + b":"
+    pattern = re.compile(rb"^" + re.escape(prefix) + rb"[^\r\n]*", re.MULTILINE)
+    entry = prefix + value.encode("utf-8")
+    if pattern.search(data):
+        data = pattern.sub(lambda _: entry, data)
+    else:
+        eol = b"\r\n" if b"\r\n" in data else b"\n"
+        if data and not data.endswith(b"\n"):
+            data += eol
+        data += entry + eol
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".options-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(bom + data)
+        os.replace(name, path)
+    finally:
+        pathlib.Path(name).unlink(missing_ok=True)
 
 
 def apply_option_defaults(root: pathlib.Path, manifest: dict, backup_root: pathlib.Path, preserved_deletions=None, initial_sync=False) -> int:
@@ -2117,8 +2124,20 @@ def sync_instance(root, args) -> int:
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f") + "-" + uuid.uuid4().hex[:6]
     backup_root = root / ".portable-sync-backups" / stamp
 
+    # Released mod hashes let a client with no trustworthy local history retire official JARs.
+    retired_mods = {}
+    for row in cleanup.get("retiredOfficialMods") or []:
+        rel, expected, size = row["path"], row["sha1"], row["size"]
+        if not re.fullmatch(r"mods/[^/\\]+\.jar", rel, re.I) or safe_rel(rel) != rel:
+            raise UpdateError("[清单无效] 退役模组路径无效。")
+        if not re.fullmatch(r"[0-9a-fA-F]{40}", expected) or type(size) is not int or size < 1:
+            raise UpdateError("[清单无效] 退役模组校验信息无效。")
+        if rel_key(rel) not in new:
+            retired_mods.setdefault(rel, set()).add((size, expected.lower()))
+
     planned_cleanup = cleanup_candidates(root, force_delete_globs)
     extra_targets = [{"path": p.relative_to(root).as_posix()} for p in planned_cleanup]
+    extra_targets.extend({"path": rel} for rel in retired_mods)
     extra_targets.extend({"path": str(rel)} for rel in ((manifest.get("playerOptions") or {}).get("targets") or ["options.txt"]))
     while True:
         try:
@@ -2301,6 +2320,20 @@ def sync_instance(root, args) -> int:
         if hard_error is not None:
             raise hard_error
 
+    # Match content after successful installation, then reuse the tracked-file backup and removal.
+    for rel, identities in retired_mods.items():
+        target = join_safe(root, rel)
+        if not target.is_file():
+            continue
+        size = target.stat().st_size
+        if not any(known_size == size for known_size, _ in identities):
+            continue
+        current_hash = sha1(target)
+        if (size, current_hash) in identities:
+            key = rel_key(rel)
+            previous[key] = current_hash
+            previous_rel[key] = rel
+
     for old_key, old_hash in previous.items():
         if old_key in new:
             continue
@@ -2332,6 +2365,8 @@ def sync_instance(root, args) -> int:
         if not path.is_file():
             continue
         rel = path.relative_to(root).as_posix()
+        if rel.lower().startswith("mods/"):
+            continue  # Previous-state cleanup already handles retired pack mods.
         path = join_safe(root, rel)
         backup_file(path, root, rel, backup_root)
         path.unlink()
@@ -2342,6 +2377,8 @@ def sync_instance(root, args) -> int:
     if platform_excludes:
         for path in cleanup_candidates(root, platform_excludes):
             rel = path.relative_to(root).as_posix()
+            if rel.lower().startswith("mods/") and previous.get(rel_key(rel)) != sha1(path):
+                continue
             backup_file(path, root, rel, backup_root)
             path.unlink()
             print(f"[跳过本平台并清除] {rel}")
