@@ -20,13 +20,14 @@ MARKER_RE = re.compile(r"\b([A-Z]+(?:_[A-Z0-9]+)+_V\d+)\b")
 
 # Key dual-engine responsibilities mapped to Python / PowerShell symbol names
 DUAL_ENGINE_KEY_PAIRS = [
-    ("URL 排序与公网/局域网回退", "select_manifest_urls", "Get-OrderedUpdateUrls"),
-    ("清单 ETag/304 缓存与拉取", "fetch_manifest", "Get-RemoteManifest"),
-    ("官方源直连/代理/自建源回退", "download_file_with_fallback", "Invoke-DownloadWithFallback"),
-    ("原子写入与文件锁预检", "replace_file_atomically", "Replace-FileAtomically"),
+    ("URL 排序与公网/局域网回退", "order_manifest_urls", "Get-OrderedManifestUrls"),
+    ("清单 ETag/304 缓存与拉取", "fetch_manifest", "Get-CachedManifest"),
+    ("官方源直连/代理/自建源回退", "download_manifest_entry", "Download-ManifestEntry"),
+    ("原子 JSON/UTF-8 写入", "atomic_json", "Write-AtomicUtf8"),
     ("options.txt 原子保格式写入", "set_option_line", "Set-OptionLine"),
     ("options.txt 默认项应用", "apply_option_defaults", "Apply-OptionDefaults"),
     ("servers.dat 置顶合并", "merge_preferred_server", "Merge-PreferredServerList"),
+    ("servers.dat 备份与容错应用", "apply_server_list", "Apply-ServerList"),
     ("NeoForge client-extra 修复", "ensure_neoforge_client_extra", "Ensure-NeoForgeClientExtra"),
     ("主同步流程（含退役模组清理）", "sync_instance", None),
 ]

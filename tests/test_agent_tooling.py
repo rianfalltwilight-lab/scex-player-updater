@@ -22,7 +22,7 @@ class AgentToolingTests(unittest.TestCase):
         data = json.loads(proc.stdout)
         self.assertTrue(data["ok"], data)
         names = {c["name"] for c in data["checks"]}
-        self.assertTrue({"py_syntax", "ps_syntax", "line_endings", "engine_versions", "av_quiet_v1", "secret_leaks"}.issubset(names))
+        self.assertTrue({"py_syntax", "ps_syntax", "line_endings", "engine_versions", "av_quiet_v1", "secret_leaks", "codebase_map"}.issubset(names))
 
     def test_codebase_map_is_up_to_date_and_json_works(self):
         proc = subprocess.run(
@@ -38,6 +38,10 @@ class AgentToolingTests(unittest.TestCase):
         payload = json.loads(proc_json.stdout)
         self.assertIn("URL_RULES_V1", payload["markers"])
         self.assertTrue(any(row["topic"].startswith("servers.dat") for row in payload["dualEngine"]))
+        for row in payload["dualEngine"]:
+            self.assertIn("(L", row["python"], row)
+            if row["powershell"] != "-":
+                self.assertIn("(L", row["powershell"], row)
 
     def test_bump_check_json_and_adoption_json(self):
         bump = subprocess.run(

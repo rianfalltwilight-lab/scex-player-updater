@@ -6,13 +6,14 @@
 
 | 功能模块 | Python (`tools/player-update-generic.py`) | PowerShell (`tools/player-update-generic.ps1`) |
 | :--- | :--- | :--- |
-| URL 排序与公网/局域网回退 | `select_manifest_urls` | - |
-| 清单 ETag/304 缓存与拉取 | `fetch_manifest` (L183-L198) | - |
-| 官方源直连/代理/自建源回退 | `download_file_with_fallback` | - |
-| 原子写入与文件锁预检 | `replace_file_atomically` | - |
+| URL 排序与公网/局域网回退 | `order_manifest_urls` (L545-L560) | `Get-OrderedManifestUrls` (L290) |
+| 清单 ETag/304 缓存与拉取 | `fetch_manifest` (L183-L198) | `Get-CachedManifest` (L517) |
+| 官方源直连/代理/自建源回退 | `download_manifest_entry` (L1013-L1045) | `Download-ManifestEntry` (L854) |
+| 原子 JSON/UTF-8 写入 | `atomic_json` (L2490-L2504) | `Write-AtomicUtf8` (L1733) |
 | options.txt 原子保格式写入 | `set_option_line` (L1115-L1137) | `Set-OptionLine` (L960) |
 | options.txt 默认项应用 | `apply_option_defaults` (L1140-L1177) | `Apply-OptionDefaults` (L985) |
 | servers.dat 置顶合并 | `merge_preferred_server` (L1589-L1690) | `Merge-PreferredServerList` (L1431) |
+| servers.dat 备份与容错应用 | `apply_server_list` (L1693-L1728) | `Apply-ServerList` (L1541) |
 | NeoForge client-extra 修复 | `ensure_neoforge_client_extra` (L1329-L1449) | `Ensure-NeoForgeClientExtra` (L1175) |
 | 主同步流程（含退役模组清理） | `sync_instance` (L1975-L2483) | - |
 
@@ -73,9 +74,9 @@
 
 | 文件 | 行数 | 字节 |
 | :--- | ---: | ---: |
-| `agent-check.py` | 260 | 11179 |
+| `agent-check.py` | 281 | 12311 |
 | `bump-updater-version.py` | 128 | 5621 |
-| `gen-codebase-map.py` | 157 | 6320 |
+| `gen-codebase-map.py` | 158 | 6372 |
 | `hosts.example.json` | 40 | 817 |
 | `official-source-index.py` | 154 | 6855 |
 | `ops_web_ui.py` | 327 | 15896 |
@@ -99,7 +100,7 @@
 | `portable_server.py` | 505 | 25294 |
 | `release-updater.py` | 1325 | 84886 |
 | `scex-ops.bat` | 4 | 73 |
-| `scex-ops.py` | 667 | 28091 |
+| `scex-ops.py` | 714 | 30360 |
 | `scex-ops.sh` | 4 | 104 |
 | `secure-update-server.py` | 630 | 26085 |
 | `start-portable-update-server.ps1` | 49 | 2427 |

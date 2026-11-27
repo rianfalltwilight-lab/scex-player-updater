@@ -163,9 +163,23 @@ def check_secret_leaks() -> dict:
     return {"name": "secret_leaks", "ok": not errors, "checked": checked, "errors": errors}
 
 
-def changed_files() -> list[str]:
+def check_codebase_map() -> dict:
+    spec = importlib.util.spec_from_file_location("ac_map", TOOLS / "gen-codebase-map.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    rendered = mod.render_markdown(mod.build_data())
+    current = mod.OUT_PATH.read_text(encoding="utf-8") if mod.OUT_PATH.is_file() else ""
+    ok = current == rendered
+    return {
+        "name": "codebase_map",
+        "ok": ok,
+        "errors": [] if ok else ["docs/CODEBASE-MAP.md is out of date; run `python tools/gen-codebase-map.py`"],
+    }
+
+
+def changed_files(base_ref: str = "HEAD") -> list[str]:
     found = set()
-    for args in (["diff", "--name-only", "HEAD"], ["status", "--porcelain"]):
+    for args in (["diff", "--name-only", base_ref], ["status", "--porcelain"]):
         proc = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if proc.returncode != 0:
             continue
@@ -211,6 +225,7 @@ def run_targeted_tests(modules: list[str]) -> dict:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Fast static guardrails and targeted test runner for agents")
     parser.add_argument("--changed", action="store_true", help="also run targeted unit tests for git-changed files")
+    parser.add_argument("--base", default="HEAD", help="git base ref for --changed (e.g. HEAD~1 or origin/scex)")
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     args = parser.parse_args(argv)
 
@@ -222,14 +237,18 @@ def main(argv=None) -> int:
         check_engine_versions(),
         check_av_quiet(),
         check_secret_leaks(),
+        check_codebase_map(),
     ]
     all_ok = all(c["ok"] for c in checks)
     targeted = None
     if args.changed:
-        files = changed_files()
+        files = changed_files(args.base)
         mods = select_tests_for_files(files)
         targeted = run_targeted_tests(mods)
         targeted["changedFiles"] = files
+        targeted["baseRef"] = args.base
+        if not mods:
+            targeted["hint"] = "0 targeted tests ran (working tree clean relative to --base; pass --base HEAD~1 to test recent commits)"
         all_ok = all_ok and targeted["ok"]
 
     result = {
@@ -250,6 +269,8 @@ def main(argv=None) -> int:
         if targeted is not None:
             tag = "PASS" if targeted["ok"] else "FAIL"
             print(f"[{tag}] targeted_tests ({len(targeted['ran'])} modules in {targeted['durationSeconds']}s): {', '.join(targeted['ran']) or 'none'}")
+            if targeted.get("hint"):
+                print(f"  [NOTE] {targeted['hint']}")
             if not targeted["ok"]:
                 print(targeted["output"])
         print(f"Summary: {'OK' if all_ok else 'FAILED'} in {result['durationSeconds']}s")

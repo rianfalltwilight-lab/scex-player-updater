@@ -227,7 +227,7 @@ def list_snapshots(history_dir: Path) -> list:
     return items
 
 
-def create_snapshot(public_dir: Path, history_dir: Path, note: str = "") -> dict:
+def create_snapshot(public_dir: Path, history_dir: Path, note: str = "", allow_corrupted: bool = False) -> dict:
     manifest_path = public_dir / "server-manifest.json"
     if not manifest_path.is_file():
         raise FileNotFoundError(f"发布目录缺少 server-manifest.json：{manifest_path}")
@@ -239,16 +239,22 @@ def create_snapshot(public_dir: Path, history_dir: Path, note: str = "") -> dict
     releases_dir.mkdir(parents=True, exist_ok=True)
 
     stored_files = []
+    corrupted_files = []
     copied_blobs = 0
     for row in manifest.get("files") or []:
         rel = safe_rel(row["path"])
         src = public_dir / Path(*rel.split("/"))
         if not src.is_file():
-            raise FileNotFoundError(f"清单引用的发布文件缺失：{src}")
+            if not allow_corrupted:
+                raise FileNotFoundError(f"清单引用的发布文件缺失：{src}")
+            corrupted_files.append({"path": rel, "reason": "missing"})
+            continue
         digest = sha1_file(src)
         expected = str(row.get("sha1") or "").lower()
         if expected and digest != expected:
-            raise ValueError(f"发布文件哈希与清单不符：{rel} (actual={digest}, manifest={expected})")
+            if not allow_corrupted:
+                raise ValueError(f"发布文件哈希与清单不符：{rel} (actual={digest}, manifest={expected})")
+            corrupted_files.append({"path": rel, "reason": "sha1_mismatch", "actual": digest, "expected": expected})
         blob = blobs_dir / digest
         if not blob.is_file():
             atomic_write_bytes(blob, src.read_bytes())
@@ -270,15 +276,21 @@ def create_snapshot(public_dir: Path, history_dir: Path, note: str = "") -> dict
         "manifestSha256": sha256_file(manifest_path),
         "manifest": manifest,
         "files": stored_files,
+        "corruptedFiles": corrupted_files,
     }
     atomic_write_json(releases_dir / f"{snap_id}.json", record)
     return {
         "id": snap_id,
         "version": version,
         "fileCount": len(stored_files),
+        "corruptedCount": len(corrupted_files),
         "newBlobs": copied_blobs,
         "path": str(releases_dir / f"{snap_id}.json"),
     }
+
+
+def _manifest_pack_id(manifest: dict) -> str:
+    return str(manifest.get("packId") or manifest.get("pack") or manifest.get("name") or "").strip().lower()
 
 
 def scan_retired_mods(public_dir: Path, history_dir: Path, extra_manifests: list[Path] | None = None, apply: bool = False) -> dict:
@@ -286,6 +298,7 @@ def scan_retired_mods(public_dir: Path, history_dir: Path, extra_manifests: list
     if not manifest_path.is_file():
         raise FileNotFoundError(f"发布目录缺少 server-manifest.json：{manifest_path}")
     current = read_json(manifest_path)
+    current_pack_id = _manifest_pack_id(current)
     current_paths = {safe_rel(row["path"]).lower() for row in (current.get("files") or []) if row.get("path")}
     cleanup = current.setdefault("cleanup", {})
     existing_list = cleanup.get("retiredOfficialMods") or []
@@ -304,18 +317,30 @@ def scan_retired_mods(public_dir: Path, history_dir: Path, extra_manifests: list
     before_keys = set(merged.keys())
 
     sources = []
+    skipped_mismatched = []
     releases_dir = history_dir / "releases"
     if releases_dir.is_dir():
         for snap_path in sorted(releases_dir.glob("*.json")):
             try:
                 snap = read_json(snap_path)
-                if isinstance(snap.get("manifest"), dict):
-                    sources.append((snap_path.name, snap["manifest"]))
+                old_m = snap.get("manifest")
+                if not isinstance(old_m, dict):
+                    continue
+                old_pack_id = _manifest_pack_id(old_m)
+                if current_pack_id and old_pack_id and old_pack_id != current_pack_id:
+                    skipped_mismatched.append({"source": snap_path.name, "packId": old_pack_id})
+                    continue
+                sources.append((snap_path.name, old_m))
             except (OSError, ValueError):
                 continue
     for mp in extra_manifests or []:
-        if mp.is_file():
-            sources.append((str(mp), read_json(mp)))
+        if not mp.is_file():
+            continue
+        old_m = read_json(mp)
+        old_pack_id = _manifest_pack_id(old_m)
+        if current_pack_id and old_pack_id and old_pack_id != current_pack_id:
+            raise ValueError(f"历史清单 packId 不匹配，拒绝扫描：{mp} (expected={current_pack_id}, got={old_pack_id})")
+        sources.append((str(mp), old_m))
 
     for _label, old_manifest in sources:
         for row in old_manifest.get("files") or []:
@@ -343,7 +368,9 @@ def scan_retired_mods(public_dir: Path, history_dir: Path, extra_manifests: list
         atomic_write_json(manifest_path, current)
     return {
         "version": current.get("version"),
+        "packId": current_pack_id,
         "scannedSources": len(sources),
+        "skippedMismatchedPacks": skipped_mismatched,
         "existingCount": len(before_keys),
         "addedCount": len(added),
         "totalCount": len(final_list),
@@ -391,10 +418,21 @@ def rollback_snapshot(public_dir: Path, history_dir: Path, target: str, dry_run:
     current_manifest_path = public_dir / "server-manifest.json"
     current_files = {}
     current_version = None
+    corrupted_current = []
     if current_manifest_path.is_file():
-        cur = read_json(current_manifest_path)
-        current_version = cur.get("version")
-        current_files = {safe_rel(row["path"]): row for row in (cur.get("files") or [])}
+        try:
+            cur = read_json(current_manifest_path)
+            current_version = cur.get("version")
+            current_files = {safe_rel(row["path"]): row for row in (cur.get("files") or [])}
+            for rel, row in sorted(current_files.items()):
+                cur_path = public_dir / Path(*rel.split("/"))
+                expected = str(row.get("sha1") or "").lower()
+                if not cur_path.is_file():
+                    corrupted_current.append({"path": rel, "reason": "missing"})
+                elif expected and sha1_file(cur_path) != expected:
+                    corrupted_current.append({"path": rel, "reason": "sha1_mismatch"})
+        except (OSError, ValueError):
+            corrupted_current.append({"path": "server-manifest.json", "reason": "invalid_json"})
 
     to_restore = []
     for rel, row in sorted(target_files.items()):
@@ -408,6 +446,7 @@ def rollback_snapshot(public_dir: Path, history_dir: Path, target: str, dry_run:
         "toVersion": snap.get("version"),
         "snapshotId": snap.get("id"),
         "dryRun": dry_run,
+        "corruptedCurrent": corrupted_current,
         "restoreCount": len(to_restore),
         "removeCount": len(to_remove),
         "restore": to_restore,
@@ -418,7 +457,15 @@ def rollback_snapshot(public_dir: Path, history_dir: Path, target: str, dry_run:
         return result
 
     if current_manifest_path.is_file():
-        result["preSnapshot"] = create_snapshot(public_dir, history_dir, note=f"pre-rollback-to-{snap.get('version')}")
+        try:
+            result["preSnapshot"] = create_snapshot(
+                public_dir,
+                history_dir,
+                note=f"pre-rollback-to-{snap.get('version')}",
+                allow_corrupted=True,
+            )
+        except (OSError, ValueError):
+            result["preSnapshot"] = None
 
     for rel in to_restore:
         row = target_files[rel]

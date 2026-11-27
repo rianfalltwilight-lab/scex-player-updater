@@ -214,6 +214,42 @@ class ScexOpsAndWebUITests(unittest.TestCase):
             self.assertEqual(status["manifest"]["version"], "1.0.1")
             self.assertGreaterEqual(status["historyCount"], 3)
 
+    def test_rollback_succeeds_even_when_current_published_file_is_corrupted(self):
+        ops = load_tool("test_scex_ops_corrupt", "scex-ops.py")
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            public, history = tmp / "public", tmp / "history"
+            good_bytes = b"good-mod-content-v1"
+            make_published(public, "1.0.0", {"mods/a.jar": good_bytes})
+            ops.create_snapshot(public, history, note="good-1.0.0")
+
+            # Corrupt the currently published file on disk
+            (public / "mods" / "a.jar").write_bytes(b"CORRUPTED-BYTES")
+
+            preview = ops.rollback_snapshot(public, history, "1.0.0", dry_run=True)
+            self.assertEqual(preview["restore"], ["mods/a.jar"])
+            self.assertEqual(preview["corruptedCurrent"], [{"path": "mods/a.jar", "reason": "sha1_mismatch"}])
+
+            rb = ops.rollback_snapshot(public, history, "1.0.0", dry_run=False)
+            self.assertEqual((public / "mods" / "a.jar").read_bytes(), good_bytes)
+            self.assertIsNotNone(rb["preSnapshot"])
+            self.assertEqual(rb["preSnapshot"]["corruptedCount"], 1)
+
+    def test_retire_scan_rejects_mismatched_pack_id(self):
+        ops = load_tool("test_scex_ops_pack", "scex-ops.py")
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            public, history = tmp / "public", tmp / "history"
+            make_published(public, "1.0.0", {"mods/a.jar": b"aaa"})
+            other_manifest = tmp / "other-manifest.json"
+            other_manifest.write_text(json.dumps({
+                "packId": "other-unrelated-pack",
+                "version": "1.0.0",
+                "files": [{"path": "mods/other-mod.jar", "size": 5, "sha1": sha1_bytes(b"12345")}],
+            }), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                ops.scan_retired_mods(public, history, extra_manifests=[other_manifest], apply=False)
+
     def test_web_ui_loopback_and_csrf_protection(self):
         ui = load_tool("test_ops_web_ui", "ops_web_ui.py")
         with tempfile.TemporaryDirectory() as tmp_str:
