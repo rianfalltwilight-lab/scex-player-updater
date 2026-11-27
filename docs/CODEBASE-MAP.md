@@ -100,7 +100,7 @@
 | `portable_server.py` | 505 | 25294 |
 | `release-updater.py` | 1325 | 84886 |
 | `scex-ops.bat` | 4 | 73 |
-| `scex-ops.py` | 714 | 30360 |
+| `scex-ops.py` | 737 | 31297 |
 | `scex-ops.sh` | 4 | 104 |
 | `secure-update-server.py` | 630 | 26085 |
 | `start-portable-update-server.ps1` | 49 | 2427 |

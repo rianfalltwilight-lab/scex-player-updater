@@ -327,8 +327,8 @@ def scan_retired_mods(public_dir: Path, history_dir: Path, extra_manifests: list
                 if not isinstance(old_m, dict):
                     continue
                 old_pack_id = _manifest_pack_id(old_m)
-                if current_pack_id and old_pack_id and old_pack_id != current_pack_id:
-                    skipped_mismatched.append({"source": snap_path.name, "packId": old_pack_id})
+                if current_pack_id and old_pack_id != current_pack_id:
+                    skipped_mismatched.append({"source": snap_path.name, "packId": old_pack_id or "<missing>"})
                     continue
                 sources.append((snap_path.name, old_m))
             except (OSError, ValueError):
@@ -338,8 +338,8 @@ def scan_retired_mods(public_dir: Path, history_dir: Path, extra_manifests: list
             continue
         old_m = read_json(mp)
         old_pack_id = _manifest_pack_id(old_m)
-        if current_pack_id and old_pack_id and old_pack_id != current_pack_id:
-            raise ValueError(f"历史清单 packId 不匹配，拒绝扫描：{mp} (expected={current_pack_id}, got={old_pack_id})")
+        if current_pack_id and old_pack_id != current_pack_id:
+            raise ValueError(f"历史清单 packId 不匹配或缺失，拒绝扫描：{mp} (expected={current_pack_id}, got={old_pack_id or '<missing>'})")
         sources.append((str(mp), old_m))
 
     for _label, old_manifest in sources:
@@ -380,6 +380,25 @@ def scan_retired_mods(public_dir: Path, history_dir: Path, extra_manifests: list
     }
 
 
+def _snapshot_is_healthy(snap: dict) -> bool:
+    if snap.get("corruptedFiles"):
+        return False
+    manifest = snap.get("manifest")
+    if not isinstance(manifest, dict):
+        return False
+    manifest_map = {
+        safe_rel(row["path"]): (int(row.get("size") or 0), str(row.get("sha1") or "").lower())
+        for row in (manifest.get("files") or [])
+        if row.get("path")
+    }
+    files_map = {
+        safe_rel(row["path"]): (int(row.get("size") or 0), str(row.get("sha1") or "").lower())
+        for row in (snap.get("files") or [])
+        if row.get("path")
+    }
+    return manifest_map == files_map
+
+
 def find_snapshot(history_dir: Path, target: str) -> Path:
     releases_dir = history_dir / "releases"
     if not releases_dir.is_dir():
@@ -393,16 +412,20 @@ def find_snapshot(history_dir: Path, target: str) -> Path:
             data = read_json(path)
         except (OSError, ValueError):
             continue
-        if data.get("id") == target or str(data.get("version")) == target:
+        if data.get("id") == target:
+            return path
+        if str(data.get("version")) == target and _snapshot_is_healthy(data):
             matches.append(path)
     if not matches:
-        raise FileNotFoundError(f"台账中找不到版本或快照 ID：{target}")
+        raise FileNotFoundError(f"台账中找不到健康的指定版本或快照 ID：{target}")
     return matches[0]
 
 
 def rollback_snapshot(public_dir: Path, history_dir: Path, target: str, dry_run: bool = False) -> dict:
     snap_path = find_snapshot(history_dir, target)
     snap = read_json(snap_path)
+    if not _snapshot_is_healthy(snap):
+        raise ValueError(f"回滚中止：目标快照 {snap.get('id') or snap_path.stem} 包含损坏或与清单不一致的文件，仅可用于排障，不能作为回滚目标。")
     blobs_dir = history_dir / "blobs"
     target_files = {safe_rel(row["path"]): row for row in (snap.get("files") or [])}
 

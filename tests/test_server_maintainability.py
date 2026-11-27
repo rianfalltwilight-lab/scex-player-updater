@@ -235,6 +235,14 @@ class ScexOpsAndWebUITests(unittest.TestCase):
             self.assertIsNotNone(rb["preSnapshot"])
             self.assertEqual(rb["preSnapshot"]["corruptedCount"], 1)
 
+            # A second rollback by version "1.0.0" must skip the corrupted pre-rollback snapshot
+            preview2 = ops.rollback_snapshot(public, history, "1.0.0", dry_run=True)
+            self.assertNotEqual(preview2["snapshotId"], rb["preSnapshot"]["id"])
+            self.assertEqual(preview2["restore"], [])
+            # Explicitly targeting the corrupted snapshot ID must be refused
+            with self.assertRaises(ValueError):
+                ops.rollback_snapshot(public, history, rb["preSnapshot"]["id"], dry_run=False)
+
     def test_retire_scan_rejects_mismatched_pack_id(self):
         ops = load_tool("test_scex_ops_pack", "scex-ops.py")
         with tempfile.TemporaryDirectory() as tmp_str:
@@ -249,6 +257,14 @@ class ScexOpsAndWebUITests(unittest.TestCase):
             }), encoding="utf-8")
             with self.assertRaises(ValueError):
                 ops.scan_retired_mods(public, history, extra_manifests=[other_manifest], apply=False)
+            # Missing packId in external manifest must also be rejected when current manifest has packId
+            nameless_manifest = tmp / "nameless-manifest.json"
+            nameless_manifest.write_text(json.dumps({
+                "version": "1.0.0",
+                "files": [{"path": "mods/mystery.jar", "size": 5, "sha1": sha1_bytes(b"12345")}],
+            }), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                ops.scan_retired_mods(public, history, extra_manifests=[nameless_manifest], apply=False)
 
     def test_web_ui_loopback_and_csrf_protection(self):
         ui = load_tool("test_ops_web_ui", "ops_web_ui.py")
