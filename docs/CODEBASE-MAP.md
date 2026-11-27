@@ -24,7 +24,7 @@
 | `ADOPT_SIZE_FILTER_V1` | `tools/player-update-generic.ps1:911`, `tools/player-update-generic.py:1054` |
 | `AGENT_CHECK_V1` | `tools/agent-check.py:2` |
 | `AGENT_MAP_V1` | `tools/gen-codebase-map.py:2` |
-| `AUTO_CLOSE_V1` | `tools/player-update-generic.ps1:1897`, `tools/player-update-generic.py:1877`, `tools/portable-macos-sync.command:470`, `tools/portable-windows-sync.bat:98` |
+| `AUTO_CLOSE_V1` | `tools/player-update-generic.ps1:1897`, `tools/player-update-generic.py:1877`, `tools/portable-macos-sync.command:478`, `tools/portable-windows-sync.bat:100` |
 | `AV_QUIET_V1` | `tools/player-update-generic.ps1:1433`, `tools/player-update-generic.py:1596`, `tests/test_server_list_merge.py:68` |
 | `BACKUP_RETENTION_V1` | `tools/player-update-generic.ps1:2201`, `tools/player-update-generic.py:2783` |
 | `BUSY_BACKOFF_V1` | `tools/player-update-generic.ps1:786` |
@@ -37,17 +37,17 @@
 | `JOURNAL_BATCH_V1` | `tools/player-update-generic.py:2292` |
 | `KNOWN_DRIFT_V1` | `tools/release-updater.py:377` |
 | `LAN_FALLBACK_V1` | `tools/player-update-generic.ps1:299`, `tools/player-update-generic.py:555`, `tools/portable-bootstrap-refresh.ps1:130` |
-| `LOCK_WAIT_V1` | `tools/player-update-generic.ps1:2409`, `tools/player-update-generic.py:2147`, `tools/portable-windows-sync.bat:59` |
-| `MAC_PYTHON_V1` | `tools/portable-macos-sync.command:28` |
-| `MAC_REPAIR_V1` | `tools/player-update-generic.py:2100`, `tools/portable-macos-repair.command:3`, `tools/portable-macos-sync.command:450`, `tests/test_scex_iteration.py:3` |
-| `MANIFEST_CACHE_V1` | `tools/player-self-repair.ps1:96`, `tools/player-update-generic.ps1:438`, `tools/player-update-generic.py:106`, `tools/portable-bootstrap-refresh.ps1:180`, `tools/portable-macos-sync.command:102`, `tools/portable-stage-daemon.ps1:161`, `tools/portable-stage-daemon.ps1:547`, `tools/portable-stage-daemon.py:172` |
+| `LOCK_WAIT_V1` | `tools/player-update-generic.ps1:2409`, `tools/player-update-generic.py:2147`, `tools/portable-windows-sync.bat:61` |
+| `MAC_PYTHON_V1` | `tools/portable-macos-sync.command:36` |
+| `MAC_REPAIR_V1` | `tools/player-update-generic.py:2100`, `tools/portable-macos-repair.command:3`, `tools/portable-macos-sync.command:458`, `tests/test_scex_iteration.py:3` |
+| `MANIFEST_CACHE_V1` | `tools/player-self-repair.ps1:96`, `tools/player-update-generic.ps1:438`, `tools/player-update-generic.py:106`, `tools/portable-bootstrap-refresh.ps1:180`, `tools/portable-macos-sync.command:110`, `tools/portable-stage-daemon.ps1:161`, `tools/portable-stage-daemon.ps1:547`, `tools/portable-stage-daemon.py:172` |
 | `MTIME_RECORD_V1` | `tools/player-update-generic.ps1:310`, `tests/test_scex_optimizations.py:353` |
 | `OFFICIAL_BREAKER_V1` | `tools/player-update-generic.ps1:149`, `tools/player-update-generic.py:46`, `tools/portable-stage-daemon.ps1:611`, `tools/portable-stage-daemon.py:496` |
 | `OPS_WEB_UI_V1` | `tools/ops_web_ui.py:2` |
 | `PATH_CACHE_V1` | `tools/player-update-generic.ps1:1696`, `tools/player-update-generic.py:265` |
 | `PUBLISH_LOCK_V1` | `tools/release-updater.py:256`, `tools/release-updater.py:710` |
 | `PUBLISH_PREVIEW_V1` | `tools/portable-publish.ps1:5`, `tools/portable-publish.ps1:1133`, `tests/test_source_index.py:136` |
-| `QUIET_CONSOLE_V1` | `tools/player-update-generic.ps1:1849`, `tools/player-update-generic.ps1:1854`, `tools/player-update-generic.py:1829`, `tools/player-update-generic.py:1990`, `tools/portable-bootstrap-refresh.ps1:343`, `tools/portable-macos-sync.command:341` |
+| `QUIET_CONSOLE_V1` | `tools/player-update-generic.ps1:1849`, `tools/player-update-generic.ps1:1854`, `tools/player-update-generic.py:1829`, `tools/player-update-generic.py:1990`, `tools/portable-bootstrap-refresh.ps1:343`, `tools/portable-macos-sync.command:349` |
 | `RELEASE_NOTE_GROUPS_V1` | `tools/player-update-generic.ps1:1874`, `tools/player-update-generic.py:1852`, `tools/release-updater.py:530` |
 | `RELEASE_RECEIPT_TEXT_V1` | `tools/release-updater.py:1116` |
 | `RELEASE_SPEC_V1` | `tools/release-updater.py:986` |
@@ -55,9 +55,9 @@
 | `REPAIR_INTERACTIVE_V1` | `tools/player-self-repair.ps1:9` |
 | `REPAIR_SAFETY_V2` | `tools/player-self-repair.ps1:319`, `tools/portable-windows-repair.ps1:109` |
 | `ROOT_DELEGATE_V1` | `tools/player-update-generic.ps1:2155`, `tools/player-update-generic.py:2940`, `tools/portable-macos-sync.command:10`, `tools/portable-windows-sync.bat:41`, `tests/test_scex_iteration.py:1` |
-| `ROOT_SLIM_V1` | `tools/portable-bootstrap-refresh.ps1:82`, `tools/portable-macos-sync.command:248`, `tools/portable-publish.ps1:31`, `tools/portable-publish.ps1:644`, `tools/portable-windows-repair.ps1:263`, `tests/test_portable_server.py:316`, `tests/test_source_index.py:122` |
+| `ROOT_SLIM_V1` | `tools/portable-bootstrap-refresh.ps1:82`, `tools/portable-macos-sync.command:256`, `tools/portable-publish.ps1:31`, `tools/portable-publish.ps1:644`, `tools/portable-windows-repair.ps1:263`, `tests/test_portable_server.py:316`, `tests/test_source_index.py:122` |
 | `SCEX_OPS_V1` | `tools/scex-ops.py:2` |
-| `SELF_REFRESH_LOCAL_FIRST_V1` | `tools/portable-bootstrap-refresh.ps1:365`, `tools/portable-macos-sync.command:356` |
+| `SELF_REFRESH_LOCAL_FIRST_V1` | `tools/portable-bootstrap-refresh.ps1:365`, `tools/portable-macos-sync.command:364` |
 | `SERVER_LIST_MERGE_V1` | `tools/player-update-generic.ps1:2720`, `tools/player-update-generic.py:2402`, `tests/test_server_list_merge.py:1` |
 | `SERVER_OBSERVABILITY_V1` | `tools/secure-update-server.py:91` |
 | `SHORT_PATH_V1` | `tools/player-update-generic.ps1:772`, `tools/player-update-generic.py:246`, `tools/portable-bootstrap-refresh.ps1:44` |
@@ -83,9 +83,9 @@
 | `player-update-generic.ps1` | 2840 | 163641 |
 | `player-update-generic.py` | 3099 | 135942 |
 | `portable-bootstrap-refresh.ps1` | 401 | 20295 |
-| `portable-client-entry.bat` | 84 | 4684 |
+| `portable-client-entry.bat` | 87 | 5176 |
 | `portable-macos-repair.command` | 40 | 1642 |
-| `portable-macos-sync.command` | 499 | 24300 |
+| `portable-macos-sync.command` | 507 | 24665 |
 | `portable-pack.example.json` | 46 | 1674 |
 | `portable-publish.ps1` | 1209 | 70008 |
 | `portable-server.bat` | 14 | 523 |
@@ -95,7 +95,7 @@
 | `portable-unix-sync.sh` | 14 | 567 |
 | `portable-windows-repair.bat` | 18 | 1123 |
 | `portable-windows-repair.ps1` | 425 | 22392 |
-| `portable-windows-sync.bat` | 105 | 12780 |
+| `portable-windows-sync.bat` | 113 | 14249 |
 | `portable_server.py` | 505 | 25294 |
 | `release-updater.py` | 1325 | 84886 |
 | `scex-ops.bat` | 4 | 73 |

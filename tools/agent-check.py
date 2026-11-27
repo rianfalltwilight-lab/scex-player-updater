@@ -197,7 +197,7 @@ def run_targeted_tests(modules: list[str]) -> dict:
         return {"ran": [], "ok": True, "durationSeconds": 0.0, "output": "no targeted test modules matched changed files"}
     start = time.monotonic()
     cmd = [sys.executable, "-m", "unittest", *[f"tests.{m}" for m in modules]]
-    env = dict(os.environ, PYTHONUTF8="1")
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONPATH=str(TESTS) + (os.pathsep + os.environ["PYTHONPATH"] if os.environ.get("PYTHONPATH") else ""))
     proc = subprocess.run(cmd, cwd=str(ROOT), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
     return {
         "ran": modules,

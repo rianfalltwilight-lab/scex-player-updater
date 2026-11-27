@@ -23,6 +23,14 @@ echo "  便携 Minecraft 玩家同步"
 echo "============================================================"
 echo "实例目录: $INSTANCE_DIR"
 echo
+case "$INSTANCE_DIR" in
+  */AppTranslocation/*)
+    echo "[提示] 检测到当前位于 macOS 临时隔离目录，请先把整合包文件夹拖到「文稿」或桌面普通文件夹后再双击运行。"
+    read -r -p "按回车关闭。"
+    exit 1
+    ;;
+esac
+echo "[1/2] 正在连接更新服务器并检查更新器，请稍候（请勿关闭窗口）..."
 
 MANIFEST_URLS="${PORTABLE_MANIFEST_URL:-}"
 # MAC_PYTHON_V1: /usr/bin/python3 exists even without the Command Line Tools; it is a
