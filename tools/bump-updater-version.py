@@ -91,15 +91,27 @@ def main():
     parser.add_argument("--mac-note", help="history line for the macOS entry (default: the version change)")
     parser.add_argument("--dry-run", action="store_true", help="only list the changes")
     parser.add_argument("--check", action="store_true", help="list the version in every copy; fail when they differ")
+    parser.add_argument("--json", action="store_true", help="with --check, emit machine-readable JSON")
     parser.add_argument("--tools", default=str(TOOLS), help=argparse.SUPPRESS)
     args = parser.parse_args()
     tools = Path(args.tools)
     if args.check:
         found = copies(tools)
-        for path, (_t, _b, versions) in found.items():
-            print(f"{path.name}: {', '.join(versions)}")
         versions = sorted({v for _t, _b, vs in found.values() for v in vs})
-        if len(versions) == 1:
+        ok = len(versions) == 1 and all(len(vs) == 1 for _t, _b, vs in found.values())
+        if args.json:
+            import json
+            print(json.dumps({
+                "ok": ok,
+                "version": versions[0] if ok else None,
+                "versions": versions,
+                "count": len(found),
+                "files": {path.name: vs for path, (_t, _b, vs) in found.items()},
+            }, ensure_ascii=False, indent=2))
+            return 0 if ok else 1
+        for path, (_t, _b, vs) in found.items():
+            print(f"{path.name}: {', '.join(vs)}")
+        if ok:
             print(f"{len(found)} 个文件一致：{versions[0]}")
             return 0
         print("不一致：" + (", ".join(versions) or "没有找到版本号"))

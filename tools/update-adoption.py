@@ -129,14 +129,37 @@ def main():
     parser.add_argument("--public", default=public,
                         help="published folder: _updater/player-update-generic.py gives the current updater version")
     parser.add_argument("--days", type=int, default=7)
+    parser.add_argument("--json", action="store_true", help="emit machine-readable JSON summary")
     args = parser.parse_args()
     try:
         names = sorted(name for name in os.listdir(args.folder) if re.fullmatch(r"update-access-\d{8}\.log", name))
     except OSError:
-        print("还没有访问记录：" + os.path.abspath(args.folder))
+        if args.json:
+            print(json.dumps({"ok": False, "error": "no access logs", "folder": os.path.abspath(args.folder)}, ensure_ascii=False, indent=2))
+        else:
+            print("还没有访问记录：" + os.path.abspath(args.folder))
         return 1
     current = updater_version(os.path.join(args.public, "_updater", "player-update-generic.py"))
     pack = manifest_version(os.path.join(args.public, "server-manifest.json"))
+    if args.json:
+        day_summaries = []
+        attention = []
+        for name in names[-args.days:]:
+            day = name[14:22]
+            rows = read_day(os.path.join(args.folder, name))
+            lines, items = summarise_day(day, rows, current)
+            checkers = {v for _t, _s, v, a in rows if a.startswith(RELEASE_CHECK_PREFIX)}
+            visitors = {v for _t, _s, v, a in rows if v not in checkers and is_player_agent(a)}
+            day_summaries.append({"day": f"{day[:4]}-{day[4:6]}-{day[6:]}", "playerCount": len(visitors), "lines": lines})
+            attention.extend(items)
+        print(json.dumps({
+            "ok": True,
+            "currentUpdaterVersion": current,
+            "manifestVersion": pack,
+            "days": day_summaries,
+            "attention": attention,
+        }, ensure_ascii=False, indent=2))
+        return 0
     if current:
         print(f"当前更新器版本：{current}" + (f"（整合包清单版本 {pack}）" if pack else ""))
     attention = []
