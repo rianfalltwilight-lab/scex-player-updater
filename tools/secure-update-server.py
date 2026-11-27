@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
 import argparse
 import atexit
+import collections
 import functools
 import gzip
 import hashlib
 import io
+import json
 import datetime
 import email.utils
 import os
 import posixpath
 import re
+import signal
 import socket
 import ssl
 import sys
 import threading
+import time
 from http import HTTPStatus
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
 
@@ -83,6 +87,144 @@ class AccessLog:
 ACCESS_LOG = AccessLog("")
 
 
+class EventLog:
+    """SERVER_OBSERVABILITY_V1: records non-2xx/304 errors (under valid routes) and slow
+    requests to update-events-YYYYMMDD.log without writing raw IPs or secret URL tokens,
+    and keeps a bounded in-memory ring buffer + counters for the local /status probe."""
+    KEEP_DAYS = 30
+    RECENT_LIMIT = 50
+
+    def __init__(self, folder="", slow_ms=5000):
+        self.folder = folder
+        self.slow_ms = slow_ms
+        self.lock = threading.Lock()
+        self.day = None
+        self.salt = b""
+        self.started_at = datetime.datetime.now().astimezone()
+        self.started_monotonic = time.monotonic()
+        self.counters = {
+            "totalRequests": 0,
+            "manifestRequests": 0,
+            "fileDownloads": 0,
+            "errorCount": 0,
+            "slowCount": 0,
+            "authMissCount": 0,
+        }
+        self.recent = collections.deque(maxlen=self.RECENT_LIMIT)
+
+    def _visitor(self, now, address):
+        day = now.strftime("%Y%m%d")
+        if day != self.day:
+            self.day, self.salt = day, os.urandom(16)
+            self._prune(now)
+        return day, hashlib.sha256(self.salt + str(address).encode("utf-8")).hexdigest()[:12]
+
+    def _prune(self, now):
+        if not self.folder:
+            return
+        cutoff = (now - datetime.timedelta(days=self.KEEP_DAYS)).strftime("%Y%m%d")
+        try:
+            for name in os.listdir(self.folder):
+                match = re.fullmatch(r"update-events-(\d{8})\.log", name)
+                if match and match.group(1) < cutoff:
+                    os.remove(os.path.join(self.folder, name))
+        except OSError:
+            pass
+
+    def record(self, status, rel_path, duration_ms, user_agent, address, auth_miss=False, is_manifest=False):
+        now = datetime.datetime.now().astimezone()
+        code = int(status) if str(status).isdigit() else 0
+        agent = re.sub(r"[\x00-\x1f\x7f]+", " ", str(user_agent or "-"))[:160]
+        clean_rel = re.sub(r"[\x00-\x1f\x7f]+", " ", str(rel_path or "-"))[:200]
+        with self.lock:
+            self.counters["totalRequests"] += 1
+            if auth_miss:
+                self.counters["authMissCount"] += 1
+                return
+            if is_manifest:
+                self.counters["manifestRequests"] += 1
+            elif code in (200, 206):
+                self.counters["fileDownloads"] += 1
+            kind = None
+            if code >= 400:
+                self.counters["errorCount"] += 1
+                kind = "error"
+            elif duration_ms >= self.slow_ms:
+                self.counters["slowCount"] += 1
+                kind = "slow"
+            if kind is None:
+                return
+            day, visitor = self._visitor(now, address)
+            entry = {
+                "time": now.isoformat(timespec="seconds"),
+                "kind": kind,
+                "status": code,
+                "durationMs": int(duration_ms),
+                "visitor": visitor,
+                "path": clean_rel,
+                "userAgent": agent,
+            }
+            self.recent.append(entry)
+            if self.folder:
+                try:
+                    os.makedirs(self.folder, exist_ok=True)
+                    log_path = os.path.join(self.folder, "update-events-" + day + ".log")
+                    with open(log_path, "a", encoding="utf-8") as handle:
+                        handle.write(
+                            "{}\t{}\t{}\t{}\t{}\t{}\t{}\n".format(
+                                entry["time"], kind, code, entry["durationMs"], visitor, clean_rel, agent
+                            )
+                        )
+                except OSError:
+                    pass
+
+    def snapshot(self, directory):
+        with self.lock:
+            counters = dict(self.counters)
+            recent = list(self.recent)[-20:]
+        manifest_info = {}
+        manifest_path = os.path.join(directory, "server-manifest.json")
+        try:
+            with open(manifest_path, "r", encoding="utf-8-sig") as handle:
+                data = json.load(handle)
+            cleanup = data.get("cleanup") or {}
+            manifest_info = {
+                "version": data.get("version"),
+                "packId": data.get("packId"),
+                "packName": data.get("packName"),
+                "updaterRevision": data.get("updaterRevision"),
+                "generatedAt": data.get("generatedAt"),
+                "fileCount": len(data.get("files") or []),
+                "retiredOfficialModsCount": len(cleanup.get("retiredOfficialMods") or []),
+            }
+        except (OSError, ValueError):
+            manifest_info = {"error": "manifest unavailable"}
+        engine_version = None
+        engine_path = os.path.join(directory, "_updater", "player-update-generic.py")
+        try:
+            with open(engine_path, "r", encoding="utf-8-sig") as handle:
+                match = re.search(r'^UPDATER_VERSION = "([\d.]+)"', handle.read(), re.M)
+            if match:
+                engine_version = match.group(1)
+        except OSError:
+            pass
+        return {
+            "ok": True,
+            "pid": os.getpid(),
+            "startedAt": self.started_at.isoformat(timespec="seconds"),
+            "uptimeSeconds": round(time.monotonic() - self.started_monotonic, 1),
+            "directory": os.path.abspath(directory),
+            "engineVersion": engine_version,
+            "manifest": manifest_info,
+            "counters": counters,
+            "gzipCacheEntries": len(SecureUpdateHandler._gzip_cache),
+            "recentEvents": recent,
+        }
+
+
+EVENT_LOG = EventLog("")
+
+
 class SecureUpdateHandler(SimpleHTTPRequestHandler):
     server_version = "TFCRUpdateServer/1.0"
     _buffer_gate = threading.BoundedSemaphore(1)
@@ -91,6 +233,11 @@ class SecureUpdateHandler(SimpleHTTPRequestHandler):
     def setup(self):
         super().setup()
         self.connection.settimeout(self._SOCKET_TIMEOUT)
+        self._req_started = time.monotonic()
+
+    def parse_request(self):
+        self._req_started = time.monotonic()
+        return super().parse_request()
 
     def __init__(self, *args, token="", kitdir="", **kwargs):
         self.token = token.strip("/")
@@ -330,11 +477,63 @@ class SecureUpdateHandler(SimpleHTTPRequestHandler):
 
     def log_request(self, code='-', size='-'):
         try:
-            if urlsplit(self.path).path.endswith('/server-manifest.json'):
-                ACCESS_LOG.record(int(code) if str(code).isdigit() else code,
-                                  self.headers.get('User-Agent', '') if self.headers else '', self.client_address[0])
+            raw_path = urlsplit(self.path).path
+            decoded = unquote(raw_path)
+            is_manifest = decoded.endswith('/server-manifest.json')
+            ua = self.headers.get('User-Agent', '') if self.headers else ''
+            addr = self.client_address[0]
+            if is_manifest:
+                ACCESS_LOG.record(int(code) if str(code).isdigit() else code, ua, addr)
+            duration_ms = int((time.monotonic() - getattr(self, '_req_started', time.monotonic())) * 1000)
+            parts = [part for part in decoded.split("/") if part]
+            if self._kit_file(decoded) is not None:
+                rel_path = "/".join(parts)
+                auth_miss = False
+            elif parts and parts[0] == self.token:
+                rel_path = "/".join(parts[1:]) or "/"
+                auth_miss = False
+            else:
+                rel_path = "/<blocked>"
+                auth_miss = True
+            EVENT_LOG.record(code, rel_path, duration_ms, ua, addr, auth_miss=auth_miss, is_manifest=is_manifest)
         except Exception:
-            pass  # the adoption log must never break a download
+            pass  # the adoption/event log must never break a download
+
+
+class AdminProbeHandler(BaseHTTPRequestHandler):
+    """Loopback-only read-only health and status probe (--admin-port)."""
+    server_version = "SCEXAdminProbe/1.0"
+
+    def __init__(self, *args, directory="", **kwargs):
+        self.served_directory = directory
+        super().__init__(*args, **kwargs)
+
+    def _send_json(self, status, payload):
+        body = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        route = urlsplit(self.path).path.rstrip("/") or "/"
+        if route == "/healthz":
+            self._send_json(HTTPStatus.OK, {
+                "ok": True,
+                "pid": os.getpid(),
+                "startedAt": EVENT_LOG.started_at.isoformat(timespec="seconds"),
+                "uptimeSeconds": round(time.monotonic() - EVENT_LOG.started_monotonic, 1),
+            })
+            return
+        if route == "/status":
+            self._send_json(HTTPStatus.OK, EVENT_LOG.snapshot(self.served_directory))
+            return
+        self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
+
+    def log_message(self, format, *args):
+        return
 
 class QuietThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
@@ -368,6 +567,10 @@ def main():
     parser.add_argument("--pid-file", default="", help="write the serving process PID here")
     parser.add_argument("--access-log-dir", default="auto",
                         help="manifest request log folder; 'auto' = <tools>/../logs/update-access, '' = off")
+    parser.add_argument("--admin-port", type=int, default=0,
+                        help="optional loopback-only (127.0.0.1) port serving /healthz and /status JSON")
+    parser.add_argument("--slow-ms", type=int, default=5000,
+                        help="threshold in milliseconds for recording slow downloads in update-events logs")
     args = parser.parse_args()
     folder = args.access_log_dir
     if folder == "auto":
@@ -382,19 +585,43 @@ def main():
         if inside:
             folder = ""  # never write logs into the served folder
     ACCESS_LOG.folder = folder
+    EVENT_LOG.folder = folder
+    EVENT_LOG.slow_ms = max(1, int(args.slow_ms))
 
     handler = functools.partial(SecureUpdateHandler, directory=args.directory, token=args.token, kitdir=args.kitdir)
     server_class = DualStackThreadingHTTPServer if ":" in args.bind else QuietThreadingHTTPServer
+    admin_httpd = None
     with server_class((args.bind, args.port), handler) as httpd:
         if args.certfile:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.load_cert_chain(args.certfile, args.keyfile or None)
             httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+        if args.admin_port:
+            admin_handler = functools.partial(AdminProbeHandler, directory=args.directory)
+            admin_httpd = QuietThreadingHTTPServer(("127.0.0.1", args.admin_port), admin_handler)
+            threading.Thread(target=admin_httpd.serve_forever, daemon=True).start()
+
+        def _graceful_stop(_signum, _frame):
+            threading.Thread(target=httpd.shutdown, daemon=True).start()
+
+        for sig_name in ("SIGTERM", "SIGINT"):
+            sig = getattr(signal, sig_name, None)
+            if sig is not None:
+                try:
+                    signal.signal(sig, _graceful_stop)
+                except (OSError, ValueError):
+                    pass
+
         # Publish the PID only after bind and TLS setup succeed, so a failed
         # start never replaces a useful PID record.
         install_pid_file(args.pid_file)
-        httpd.serve_forever()
+        try:
+            httpd.serve_forever()
+        finally:
+            if admin_httpd is not None:
+                admin_httpd.shutdown()
+                admin_httpd.server_close()
 
 
 if __name__ == "__main__":

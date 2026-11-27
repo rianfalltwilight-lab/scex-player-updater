@@ -1,0 +1,40 @@
+{
+  "primary": "node-primary",
+  "order": [
+    "node-secondary",
+    "node-primary"
+  ],
+  "tokenFile": "/path/to/outside-repo/.update-server-token",
+  "backupRoot": "/path/to/outside-repo/updater-backups",
+  "verifyUrls": [
+    "http://update.example.com:18088"
+  ],
+  "hosts": {
+    "node-primary": {
+      "kind": "posix",
+      "root": "/srv/scex-updater",
+      "address": "http://192.168.1.10:18088",
+      "python": "python3",
+      "ssh": [
+        "ssh",
+        "ops@node-primary"
+      ],
+      "scp": [
+        "scp"
+      ]
+    },
+    "node-secondary": {
+      "kind": "windows",
+      "root": "D:\\SCEX-Updater",
+      "address": "http://192.168.1.11:18088",
+      "python": "python",
+      "ssh": [
+        "ssh",
+        "ops@node-secondary"
+      ],
+      "scp": [
+        "scp"
+      ]
+    }
+  }
+}

@@ -18,3 +18,5 @@ PORTABLE-UPDATE-URL.txt
 /.portable-publish-lock/
 **/.portable-build-*/
 **/.portable-backup-*/
+/.ops-history/
+/tools/hosts.local.json

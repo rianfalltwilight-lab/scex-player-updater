@@ -106,6 +106,7 @@ PowerShell 发布器有可用 Python 时调用 `official-source-index.py`，按�
 
 ## 更新器维护工具（scex 分支）
 
+- `python tools/scex-ops.py <status|snapshot|history|retire-scan|rollback|adoption|events|health|ui>`（Windows 可用 `.\tools\scex-ops.bat`，macOS/Linux 可用 `sh tools/scex-ops.sh`）：人类友好的一站式服务端运维入口，包含一屏状态总览、内容寻址发布快照与一键回滚、退役官方模组自动扫描、下载异常/慢请求汇总、双主机巡检（脱敏模板见 `tools/hosts.example.json`）及仅限本机 `127.0.0.1` 的管理 Web UI；完整用法见 [服务端运维手册](docs/SERVER-OPS-GUIDE.md)。
 - `python3 tools/update-adoption.py [--days 7]`：在下载服务器上只读汇总访问日志，按天列出玩家用的更新器版本和组件、每位访客最后一次的版本和状态，以及需要关注的访客（例如仍在用 2.27.24、或取清单失败）。访客编号每天更换，不记录 IP。
 - `python tools/bump-updater-version.py X.Y.Z [--mac-note 说明]`：一次修改所有引擎副本里的更新器版本号，macOS 入口的 `@version` 同时加一并记一行历史；各文件的 BOM 和换行保持不变。`--check` 只检查各副本是否一致。
 - `python tools/release-updater.py --config <主机配置> --release <release.json> <步骤>`：只发布更新器、不重发整合包。
