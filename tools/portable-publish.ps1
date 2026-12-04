@@ -601,6 +601,8 @@ if ($lanManifestUrl) { Register-PublishedRel -Rel 'UPDATE-URL-LAN.txt' }
 Get-ChildItem -LiteralPath $publishDir -Recurse -File -Force | ForEach-Object {
     $rel = $_.FullName.Substring($base.Length).TrimStart('\', '/') -replace '\\', '/'
     if ($script:DesiredRelKeys.Contains($rel)) { return }
+    # 清单签名（signatures/）由 manifest_sign.py 自己留新删旧，不进清单。
+    if ($rel -like 'signatures/*') { return }
     try {
         Remove-Item -LiteralPath $_.FullName -Force
         Write-Host "[便携] 已清理过期文件：$rel"
@@ -647,6 +649,17 @@ $officialEnabled = [bool](Get-ConfigValue -Object $sourceConfig -Name 'enabled' 
 $sourceIndexTool = Join-Path $PSScriptRoot 'official-source-index.py'
 $sourcePython = [string](Get-ConfigValue -Object $config.update -Name 'pythonExe' -Default 'python.exe')
 $useSourceIndex = $officialEnabled -and (Test-Path -LiteralPath $sourceIndexTool) -and [bool](Get-Command $sourcePython -ErrorAction SilentlyContinue)
+# 清单签名（Rekindle Launcher 校验）：update.signingKeyFiles 列出私钥文件，换钥期间可以列两把。
+$signTool = Join-Path $PSScriptRoot 'manifest_sign.py'
+$signingKeys = @(Get-ConfigArray -Object $config.update -Name 'signingKeyFiles' -Default @() | Where-Object { $_ } | ForEach-Object { Resolve-AnyPath -Path ([string]$_) })
+if ($signingKeys.Count -gt 0) {
+    if (-not (Get-Command $sourcePython -ErrorAction SilentlyContinue)) { throw "清单签名需要 Python（update.pythonExe）：$sourcePython" }
+    $publishFull = [System.IO.Path]::GetFullPath($publishDir).TrimEnd('\', '/')
+    foreach ($keyFile in $signingKeys) {
+        if (-not (Test-Path -LiteralPath $keyFile -PathType Leaf)) { throw "找不到签名私钥：$keyFile" }
+        if ($keyFile.StartsWith($publishFull, [System.StringComparison]::OrdinalIgnoreCase)) { throw "签名私钥不能放在发布目录里（会被玩家下载）：$keyFile" }
+    }
+}
 # Preserve the PowerShell-only publishing path when Python is not installed.
 $freshMap = if ($officialEnabled -and -not $useSourceIndex) { Get-ModrinthUrlMap -Sha1List @($lookupHashes) } else { @{} }
 $officialEligible = 0
@@ -718,6 +731,13 @@ try {
         $officialMatched = [int]$manifest.downloadSourceStatus.official_unique
     }
     Assert-PublishedManifestIntegrity -Manifest $manifest -PublishRoot $publishDir
+    # 签名按清单字节的哈希命名，先于清单就位：玩家拿到新清单时，它的签名一定已经在了。
+    if ($signingKeys.Count -gt 0) {
+        $signArgs = @($signTool, 'sign', '--manifest', $manifestNextPath)
+        foreach ($keyFile in $signingKeys) { $signArgs += @('--key', $keyFile) }
+        & $sourcePython @signArgs
+        if ($LASTEXITCODE -ne 0) { throw 'Manifest signing failed; previous manifest retained' }
+    }
     Copy-FileWithRetry -Source $manifestNextPath -Dest $manifestPath
     $writtenManifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     Assert-PublishedManifestIntegrity -Manifest $writtenManifest -PublishRoot $publishDir
@@ -735,6 +755,12 @@ Write-Host "[便携] 已发布 $packName $Version"
 Write-Host "[便携] 源客户端：$sourceClient"
 Write-Host "[便携] 发布目录：$publishDir"
 Write-Host "[便携] 清单地址：$manifestUrl"
+if ($signingKeys.Count -gt 0) {
+    $linkArgs = @($signTool, 'link', '--url', $manifestUrl)
+    foreach ($keyFile in $signingKeys) { $linkArgs += @('--key', $keyFile) }
+    $playerLink = (& $sourcePython @linkArgs | Select-Object -Last 1)
+    Write-Host "[便携] 清单已签名。Rekindle Launcher 玩家点这个链接即可添加：$playerLink"
+}
 Write-Host "[便携] 文件数：$($files.Count)，从源客户端复制：$script:CopiedFiles"
 
 # ---------------------------------------------------------------

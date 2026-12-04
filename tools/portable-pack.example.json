@@ -36,7 +36,8 @@
     "lanHost": "",
     "tokenFile": ".update-server-token",
     "certFile": "",
-    "keyFile": ""
+    "keyFile": "",
+    "signingKeyFiles": []
   },
   "releaseNotesVersion": "1.0.0",
   "releaseNotes": ["首次建立更新源。"],
