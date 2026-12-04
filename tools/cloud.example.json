@@ -5,5 +5,6 @@
   "prefix": "scex-updates",
   "publicBaseUrl": "https://YOUR_BUCKET.cdn.YOUR_PROVIDER.example/scex-updates",
   "accessKeyEnv": "SCEX_CLOUD_ACCESS_KEY",
-  "secretKeyEnv": "SCEX_CLOUD_SECRET_KEY"
+  "secretKeyEnv": "SCEX_CLOUD_SECRET_KEY",
+  "signingKeyFiles": []
 }

@@ -71,6 +71,9 @@ Windows 将 `sh tools/portable-server.sh` 换成 `.\tools\portable-server.bat`�
 
 后续修改客户端源目录，更新版本与 `releaseNotesVersion/releaseNotes`，再运行发布脚本即可。沿用怀旧服发布规则：换版本时使用 `X.Y.Z`，填写 `releaseLevel`（`major` / `minor` / `patch`）及 `releaseDecision`；例如 `1.0.0 → 1.0.1` 用 `patch`，`1.0.0 → 1.1.0` 用 `minor`。同版本允许重建。下载服务保持运行。此独立版发布脚本不发送群消息或游戏广播，也不提供 `-NoNotify` 参数。
 
+清单签名（可选，给 Rekindle Launcher 玩家）：配置 `signingKeyFiles` 后每次发布自动签名，并打印一条
+`rekindle://` 玩家链接。见 [清单签名](docs/MANIFEST-SIGNING.md)。
+
 ## 玩家使用
 
 关闭游戏后，双击实例内的 `更新mod-Windows端.bat`，也可只把这个 BAT 复制到启动器旁。它会寻找附近的已配置实例，多份时先选择；`_updater` 和更新地址文件留在实例内。Windows 入口会在更新完成后尝试启动已有启动器，并可启动后台预下载。Linux/macOS 在实例内用 `sh 更新mod-Linux端.sh` / `sh 更新mod-Mac端.command` 运行通用发布器生成的入口；原 PowerShell 发布器生成的旧 macOS 入口仍用 `bash` 运行。

@@ -399,7 +399,20 @@ def publish(root, config):
             # Missing optional policy must not enable destructive defaults in old clients.
             manifest.setdefault('cleanup', {k: False for k in ('removeConnectorCache', 'disableLauncherRepairIndex', 'disableDuplicateMods')})
             manifest.setdefault('serverList', {'enabled': False})
-            (stage / 'server-manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+            manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+            keys = [local_path(root, p) for p in c['update'].get('signingKeyFiles') or []]
+            if keys:
+                # Rekindle Launcher checks it; carried over with the stage, so it is there with
+                # the manifest it signs.
+                spec = importlib.util.spec_from_file_location('manifest_sign', Path(__file__).with_name('manifest_sign.py'))
+                manifest_sign = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(manifest_sign)
+                previous_sigs = target / manifest_sign.SIGNATURES
+                if previous_sigs.is_dir():
+                    shutil.copytree(previous_sigs, stage / manifest_sign.SIGNATURES, dirs_exist_ok=True)
+                written = manifest_sign.write_signature(stage, manifest_bytes, [manifest_sign.read_key(k) for k in keys])
+                manifest_sign.prune(stage, {written.name})
+            (stage / 'server-manifest.json').write_bytes(manifest_bytes)
             if target.exists():
                 backup = target.with_name('.portable-backup-' + uuid.uuid4().hex)
                 target.rename(backup)

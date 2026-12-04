@@ -18,6 +18,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 from portable_server import no_links, publish_lock
+import manifest_sign
 
 IMMUTABLE = 'public, max-age=31536000, immutable'
 LIVE = 'no-cache, no-store, must-revalidate'
@@ -192,7 +193,7 @@ def contract_digest(plan):
     return hashlib.sha256(encode(contract)).hexdigest()
 
 
-def bridge_source(plan, target, backup_root):
+def bridge_source(plan, target, backup_root, key_files=None):
     """Keep the old direct-layout endpoint as a verified migration bridge."""
     target, backup_root = Path(target).absolute(), Path(backup_root).absolute()
     no_links(target)
@@ -217,6 +218,10 @@ def bridge_source(plan, target, backup_root):
     for row in direct['files']:
         row.pop('downloadPath', None)
     replacements['server-manifest.json'] = encode(direct) + b'\n'
+    if key_files:
+        # Before the manifest is replaced: its signature is already there when players see it.
+        manifest_sign.write_signature(target, replacements['server-manifest.json'],
+                                      [manifest_sign.read_key(p) for p in key_files])
     backup = backup_root / ('cloud-bridge-' + uuid.uuid4().hex)
     backup.mkdir(parents=True)
     previous = {}
@@ -261,7 +266,21 @@ def bridge_source(plan, target, backup_root):
             'manifestSha256': hash_file(manifest_path)[1]}
 
 
-def stage(plan, store, progress=None):
+def put_signature(store, raw, key_files):
+    """Upload signatures/<sha256>.sig for the manifest bytes `raw` (Rekindle Launcher checks it).
+    Named by the manifest's hash and immutable, it is in place before the manifest switches, and a
+    CDN never pairs a manifest with another release's signature."""
+    if not key_files:
+        return None
+    data = manifest_sign.signatures_for(raw, [manifest_sign.read_key(p) for p in key_files])
+    key = manifest_sign.SIGNATURES + '/' + manifest_sign.sig_name(raw)
+    digest = hashlib.sha256(data).hexdigest()
+    store.put(key, data, IMMUTABLE, digest)
+    store.verify(key, digest, len(data))
+    return key
+
+
+def stage(plan, store, progress=None, key_files=None):
     """Upload and fully read back immutable objects, without changing live endpoints."""
     manifest = plan['manifest']
     previous = store.head('server-manifest.json')
@@ -292,6 +311,7 @@ def stage(plan, store, progress=None):
     snapshot = 'manifests/' + digest + '.json'
     store.put(snapshot, raw, IMMUTABLE, digest)
     store.verify(snapshot, digest, len(raw))
+    put_signature(store, raw, key_files)
     latest = store.head('server-manifest.json')
     if (latest.get('ETag') if latest else None) != previous_etag:
         raise ValueError('Live manifest changed while staging; regenerate before maintenance')
@@ -332,7 +352,7 @@ def check_staged(plan, store, receipt):
             'files': len(plan['manifest']['files'])}
 
 
-def activate_staged(plan, store, receipt):
+def activate_staged(plan, store, receipt, key_files=None):
     """Only activate a frozen, fully verified candidate; do not reread every blob."""
     check_staged(plan, store, receipt)
     manifest = plan['manifest']
@@ -347,6 +367,8 @@ def activate_staged(plan, store, receipt):
         blob = plan['blobs'][blob_key]
         store.put(rel, blob['source'], LIVE, blob['sha256'])
         store.verify(rel, blob['sha256'], blob['size'])
+    # The signature goes up (again: it may predate a key change) before the manifest switches.
+    put_signature(store, raw, key_files)
     latest = store.head('server-manifest.json')
     if (latest.get('ETag') if latest else None) != receipt['previousETag']:
         raise ValueError('Another publisher changed the cloud manifest; switch cancelled')
@@ -359,9 +381,9 @@ def activate_staged(plan, store, receipt):
             'activationMode': 'PREVERIFIED_STAGED_OBJECTS'}
 
 
-def publish(plan, store, progress=None):
+def publish(plan, store, progress=None, key_files=None):
     """Compatibility path: stage and activate in one invocation."""
-    return activate_staged(plan, store, stage(plan, store, progress))
+    return activate_staged(plan, store, stage(plan, store, progress, key_files), key_files)
 
 
 class S3Store:
@@ -485,6 +507,10 @@ def main():
     parser.add_argument('--release-plan', type=Path, help='Offline plan directory; overlay candidate without copying the live pack')
     args = parser.parse_args()
     cfg = json.loads(args.config.read_text(encoding='utf-8-sig'))
+    # Private keys that sign the manifest (Rekindle Launcher); two while changing keys.
+    key_files = [Path(p) for p in cfg.get('signingKeyFiles') or []]
+    for key_file in key_files:
+        manifest_sign.read_key(key_file)
     relative(cfg['prefix'])
     checked_url(cfg['endpointUrl'])
     if args.bridge_source and (not args.apply or not args.backup_root):
@@ -521,13 +547,13 @@ def main():
                     print(json.dumps({'verifiedBlobs': done, 'totalBlobs': total}), flush=True)
             store = S3Store(cfg)
             if args.stage_only:
-                result = stage(plan, store, report_progress)
+                result = stage(plan, store, report_progress, key_files)
             elif args.activate_staged:
-                result = activate_staged(plan, store, staged)
+                result = activate_staged(plan, store, staged, key_files)
             else:
-                result = publish(plan, store, report_progress)
+                result = publish(plan, store, report_progress, key_files)
             if args.bridge_source:
-                result['bridge'] = bridge_source(plan, args.bridge_source, args.backup_root)
+                result['bridge'] = bridge_source(plan, args.bridge_source, args.backup_root, key_files)
         if args.receipt:
             no_links(args.receipt)
             args.receipt.parent.mkdir(parents=True, exist_ok=True)

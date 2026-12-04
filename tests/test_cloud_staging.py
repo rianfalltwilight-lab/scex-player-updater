@@ -34,6 +34,25 @@ class StagedCloudTests(unittest.TestCase):
             self.assertEqual(store.events[-1], 'server-manifest.json')
             self.assertEqual(json.loads(store.objects['server-manifest.json'][0]), plan['manifest'])
 
+    def test_signed_release_has_its_signature_up_before_the_manifest_switches(self):
+        import manifest_sign
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source_pack(root)
+            key = root.parent / (root.name + '-admin.key')
+            manifest_sign.main(['keygen', '--out', str(key)])
+            try:
+                plan = cloud.prepare(root, 'https://cdn.example/pack')
+                store = MemoryStore()
+                cloud.publish(plan, store, key_files=[key])
+                raw = store.objects['server-manifest.json'][0]
+                sig = manifest_sign.SIGNATURES + '/' + manifest_sign.sig_name(raw)
+                self.assertLess(store.events.index(sig), store.events.index('server-manifest.json'))
+                public = json.loads(key.read_text())['key']
+                self.assertEqual(manifest_sign.signers(raw, store.objects[sig][0]), [public])
+            finally:
+                key.unlink()
+
     def test_changed_policy_store_or_objects_cannot_activate(self):
         for change in ('policy', 'store', 'object', 'live'):
             with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp:

@@ -208,6 +208,27 @@ class PortablePublishTests(unittest.TestCase):
             self.assertFalse((root / '.portable-publish-lock').exists())
             self.assertFalse(list(target.parent.glob('.portable-build-*')))
 
+    def test_signed_publish_keeps_the_last_release_signature(self):
+        sys.path.insert(0, str(ROOT / 'tools'))
+        import manifest_sign
+        with fixture() as (root, c):
+            key = root / 'admin.key'
+            manifest_sign.main(['keygen', '--out', str(key)])
+            c['update']['signingKeyFiles'] = ['admin.key']
+            target = root / c['publishDir']
+            server.publish(root, c)
+            first = (target / 'server-manifest.json').read_bytes()
+            write(root, 'main-client/config/example.txt', b'second')
+            c['version'] = '1.0.1'
+            server.publish(root, c)
+            second = (target / 'server-manifest.json').read_bytes()
+            public = json.loads(key.read_text())['key']
+            for data in (first, second):
+                sig = target / manifest_sign.SIGNATURES / manifest_sign.sig_name(data)
+                self.assertEqual(manifest_sign.signers(data, sig.read_bytes()), [public])
+            listed = [row['path'] for row in json.loads(second)['files']]
+            self.assertFalse([p for p in listed if p.startswith('signatures/')])
+
     def test_unknown_publish_directory_case_collision_and_version(self):
         with fixture() as (root, c):
             target = root / c['publishDir']
